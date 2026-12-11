@@ -1142,7 +1142,7 @@ function renderToday(){
   const streakCycle = (streak>0 || gs) ? `<section class="card streakcycle" id="streakCycleCard"><div class="sc-row">
     ${streak>0?`<span class="pill" id="streakPill" title="Days in a row with food, weight, or exercise logged">🔥 ${streak}-day streak</span>`:`<span class="muted small" id="streakPillEmpty">No streak yet</span>`}
     ${gs?`<span class="gs" id="goalStartedLbl">Goal started <b>${esc(fmtGoalStarted(gs))}</b></span>`:''}
-    ${gs?`<div class="sc-delta" id="cycleDelta">${cycleChg?`<span>${cycleChg.html} since start</span>`:'<span></span>'}<span class="sc-avg" id="cycleOnTarget" title="Days this cycle, through yesterday, with food logged at your calorie goal + 100 or less"><b>${onTarget}</b><small>${onTarget===1?'day':'days'} on target</small></span></div>`:''}
+    ${gs?`<div class="sc-delta" id="cycleDelta">${cycleChg?`<span>${cycleChg.html} since start</span>`:'<span></span>'}<span class="sc-avg" id="cycleOnTarget" title="Days this cycle, through yesterday, with food logged and net calories (food − exercise) at your calorie goal + 100 or less"><b>${onTarget}</b><small>${onTarget===1?'day':'days'} on target</small></span></div>`:''}
     ${daysToGoalHTML()}
   </div></section>` : '';
   let html = `
@@ -1719,8 +1719,9 @@ function cycleWeightChange(){
     html: `<span class="${cls}">${sign}${Math.abs(delta).toFixed(1)} ${u}</span>`};
 }
 /* Days on target this cycle: calendar days from goalStarted through yesterday (local dates; today isn't finished),
-   where food was logged with calories > 0 and ≤ this user's calorie goal + 100 (e.g. goal 1800 → 1,900 or less).
-   Days with nothing logged don't count. 0 for an empty cycle or a cycle that started today. */
+   where food was logged with calories > 0 and NET calories ≤ this user's calorie goal + 100 (e.g. goal 1800 → 1,900 or less).
+   Net = food − exercise burned that day, matching the Today calorie ring: exercise is subtracted only while the
+   "Eat back exercise" setting is on (the default). Days with nothing logged don't count. 0 for an empty cycle or a cycle that started today. */
 function cycleDaysOnTarget(){
   const gs = S.settings.goalsSet ? S.settings.goalStarted : null; if(!gs) return 0;
   const goal = G().calories; if(!(goal > 0)) return 0;
@@ -1728,7 +1729,8 @@ function cycleDaysOnTarget(){
   let n = 0;
   for(let k = gs; k <= yest; k = addDays(k, 1)){
     const t = dayTotals(k);
-    if(t.n > 0 && t.cal > 0 && t.cal <= limit + 1e-9) n++;
+    const net = t.cal - (S.settings.eatBack!==false ? burnedOn(k) : 0);
+    if(t.n > 0 && t.cal > 0 && net <= limit + 1e-9) n++;
   }
   return n;
 }
