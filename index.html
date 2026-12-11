@@ -70,6 +70,21 @@ input,select{font-size:16px}
 .streakcycle .sc-avg{white-space:nowrap;text-align:right}
 .streakcycle .sc-avg b{color:var(--text);font-weight:700}
 .streakcycle .sc-avg small{font-weight:500;color:var(--muted);margin-left:4px}
+.mb-grams{display:flex;flex-direction:column;gap:10px;margin:14px 0 16px}
+.mb-row{display:grid;grid-template-columns:58px 1fr 58px;align-items:center;gap:10px;font-size:13px}
+.mb-l{color:var(--muted);font-weight:600}
+.mb-track{position:relative;height:12px;border-radius:99px;background:var(--card2)}
+.mb-track i{display:block;height:100%;border-radius:99px;min-width:3px}
+.mb-goal{position:absolute;top:-4px;bottom:-4px;width:2px;margin-left:-1px;border-radius:1px;background:var(--text);opacity:.45}
+.mb-v{text-align:right;font-weight:700;white-space:nowrap}
+.mb-stack{display:flex;height:22px;border-radius:8px;overflow:hidden;gap:2px;background:var(--card2)}
+.mb-stack i{display:flex;align-items:center;justify-content:center;font-style:normal;font-size:11px;font-weight:750;color:#fff}
+.mb-legend{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:8px;font-size:12.5px;color:var(--muted)}
+.mb-legend i{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:5px}
+.mb-legend b{color:var(--text);font-weight:700}
+.mb-note{font-size:12px;margin-top:10px}
+.mb-goalk{font-weight:800;opacity:.6}
+@media (max-width:340px){.mb-row{grid-template-columns:52px 1fr 52px;gap:8px}}
 .streakcycle .sc-eta{width:100%;text-align:right;font-size:11.5px;font-weight:500;color:var(--muted);margin-top:1px}
 .streakcycle button.sc-eta{display:block;background:none;border:0;padding:0;font:inherit;font-size:11.5px;font-weight:500;color:var(--muted);opacity:.8;cursor:pointer}
 #topRight:empty{display:none}
@@ -844,7 +859,7 @@ function save(){
   catch(e){ toast('Could not save — storage unavailable or full'); return; }
   if(typeof trackChanges==='function') trackChanges();   // cloud sync change tracker (no-op when sync isn't configured)
 }
-const UI = { view:'today', date: todayKey(), wRange:'3m', mRange:14, mDay:null, sheet:null };
+const UI = { view:'today', date: todayKey(), wRange:'3m', mRange:14, mDay:null, mbRange:'week', sheet:null };
 const G = () => S.settings.goals;
 
 /* ---------- calculations ---------- */
@@ -1849,7 +1864,7 @@ function rangeCardsHTML(){
 function renderProgress(){
   setHeader('Progress', '');
   const g = G();
-  let h = streakCardHTML() + weightCardHTML() + `<div id="rangeCards">${rangeCardsHTML()}</div>`;
+  let h = streakCardHTML() + weightCardHTML() + `<div id="mbWrap">${macroBalanceHTML()}</div>` + `<div id="rangeCards">${rangeCardsHTML()}</div>`;
   const allKeys = Object.keys(S.entries).sort().reverse().slice(0,60);
   h += `<section class="card subtle"><h2>Logged days<small>tap to open · past days are view-only</small></h2><div class="list">`;
   if(!allKeys.length) h += `<div class="empty">No days logged yet.</div>`;
@@ -1860,6 +1875,50 @@ function renderProgress(){
   h += `</div></section>`;
   $('#view').innerHTML = h;
   drawWeightChart();
+}
+/* ---------- Macro balance: avg grams/day + share of calories, per logged day (food calories > 0) ---------- */
+const MB_RANGES = [['day','Day',1],['week','Week',7],['month','Month',30],['year','Year',365]];
+const MB_MACROS = [['p','Protein',4,'var(--pro)','protein'],['c','Carbs',4,'var(--carb)','carbs'],['f','Fat',9,'var(--fat)','fat']];
+function macroBalance(range){
+  const today = todayKey(), span = (MB_RANGES.find(r=>r[0]===range) || MB_RANGES[1])[2];
+  const days = []; for(let i = span-1; i >= 0; i--) days.push(addDays(today, -i));   // day = today; week/month/year end today
+  // week/month/year include today only if food is logged today; unlogged days (and 0-kcal days) never count
+  const logged = days.filter(k => dayTotals(k).cal > 0);
+  const n = logged.length, sum = {p:0, c:0, f:0};
+  logged.forEach(k => { const t = dayTotals(k); sum.p += t.p; sum.c += t.c; sum.f += t.f; });
+  const avg = {p: n ? sum.p/n : 0, c: n ? sum.c/n : 0, f: n ? sum.f/n : 0};
+  const kc = {p: avg.p*4, c: avg.c*4, f: avg.f*9}, tot = kc.p + kc.c + kc.f;
+  // whole-percent shares that add up to exactly 100 (largest remainder)
+  let pct = {p:0, c:0, f:0};
+  if(tot > 0){
+    const raw = {p: kc.p/tot*100, c: kc.c/tot*100, f: kc.f/tot*100};
+    pct = {p: Math.floor(raw.p), c: Math.floor(raw.c), f: Math.floor(raw.f)};
+    let left = 100 - (pct.p + pct.c + pct.f);
+    ['p','c','f'].sort((a,b)=>(raw[b]-Math.floor(raw[b]))-(raw[a]-Math.floor(raw[a]))).forEach(m => { if(left > 0){ pct[m]++; left--; } });
+  }
+  return {range, days, logged, n, avg, pct, kcal: tot, from: days[0], to: today};
+}
+function macroBalanceHTML(){
+  const r = MB_RANGES.some(x=>x[0]===UI.mbRange) ? UI.mbRange : 'week', b = macroBalance(r), g = G();
+  const sub = {day:'today so far', week:'last 7 days', month:'last 30 days', year:'last 365 days'}[r];
+  let h = `<section class="card" id="mbCard"><h2>Macro balance<small>${sub}</small></h2>
+    <div class="seg four" id="mbSeg" role="tablist">${MB_RANGES.map(([k,l])=>`<button role="tab" aria-selected="${r===k}" class="${r===k?'on':''}" data-act="mbrange" data-r="${k}">${l}</button>`).join('')}</div>`;
+  if(!b.n){
+    h += `<div class="empty" id="mbEmpty" style="padding:22px 0 10px;text-align:center">${r==='day' ? 'Nothing logged yet today.' : `No food logged in the ${sub}.`}</div></section>`;
+    return h;
+  }
+  const goals = {p: g.protein > 0 ? g.protein : null, c: g.carbs > 0 ? g.carbs : null, f: g.fat > 0 ? g.fat : null};
+  const max = Math.max(1, ...MB_MACROS.map(([m]) => Math.max(b.avg[m], goals[m] || 0))) * 1.08;
+  h += `<div class="mb-grams" id="mbGrams">` + MB_MACROS.map(([m,l,,color]) => {
+    const v = b.avg[m], w = Math.min(100, v/max*100), gp = goals[m] ? Math.min(100, goals[m]/max*100) : null;
+    return `<div class="mb-row" data-m="${m}"><span class="mb-l">${l}</span><div class="mb-track"><i style="width:${w.toFixed(1)}%;background:${color}"></i>${gp!=null?`<b class="mb-goal" style="left:${gp.toFixed(1)}%" title="Goal ${fmtG(goals[m])} g"></b>`:''}</div><span class="mb-v" data-g="${m}">${fmtG(v)} g</span></div>`;
+  }).join('') + `</div>`;
+  const anyGoal = MB_MACROS.some(([m]) => goals[m]);
+  h += `<div class="mb-pct" id="mbPct"><div class="mb-stack" role="img" aria-label="Share of calories: protein ${b.pct.p}%, carbs ${b.pct.c}%, fat ${b.pct.f}%">` +
+    MB_MACROS.map(([m,,,color]) => b.pct[m] > 0 ? `<i data-m="${m}" style="width:${b.pct[m]}%;background:${color}">${b.pct[m] >= 12 ? b.pct[m]+'%' : ''}</i>` : '').join('') + `</div>
+    <div class="mb-legend">` + MB_MACROS.map(([m,l,,color]) => `<span data-m="${m}"><i style="background:${color}"></i>${l} <b data-pct="${m}">${b.pct[m]}%</b></span>`).join('') + `</div></div>`;
+  h += `<div class="mb-note muted" id="mbNote">avg of ${b.n} logged day${b.n===1?'':'s'}${anyGoal ? ' · <span class="mb-goalk">▏</span> goal' : ''}</div></section>`;
+  return h;
 }
 function paintRangeCards(){ const el = $('#rangeCards'); if(el) el.innerHTML = rangeCardsHTML(); }
 
@@ -3094,7 +3153,7 @@ async function signOut(){
   clearDevice();
   toast('Signed out · this device’s data was removed');
 }
-window.FuelData = { recipeSums, recipePerServing, recipeEntry, NUTS, NDLZ_DRI: window.NDLZ_DRI, fromUSDA, fromOFF, usdaNutrients, offNutrients, metaOf, scaleNut, nutTargets, dayNutrition, nutValues, nutStatus, foodMeta, canFood, canWeight, canExercise, setWeight, deleteWeight, logEntry, removeEntry, updateEntry, restoreEntry, logExercise, updateExercise, removeExercise, restoreExercise, currentStreak, weightDirection, isRecordWeight, earliestLogDate, fmtGoalStarted, ensureGoalStarted, cycleStartWeight, cycleWeightChange, cycleDaysOnTarget, daysToGoal, weightLeftToGoal, scrollMain };   // data-layer API (used by tests)
+window.FuelData = { recipeSums, recipePerServing, recipeEntry, NUTS, NDLZ_DRI: window.NDLZ_DRI, fromUSDA, fromOFF, usdaNutrients, offNutrients, metaOf, scaleNut, nutTargets, dayNutrition, nutValues, nutStatus, foodMeta, canFood, canWeight, canExercise, setWeight, deleteWeight, logEntry, removeEntry, updateEntry, restoreEntry, logExercise, updateExercise, removeExercise, restoreExercise, currentStreak, weightDirection, isRecordWeight, earliestLogDate, fmtGoalStarted, ensureGoalStarted, cycleStartWeight, cycleWeightChange, cycleDaysOnTarget, daysToGoal, macroBalance, weightLeftToGoal, scrollMain };   // data-layer API (used by tests)
 window.FuelSync = { now: ()=>syncNow(), status: ()=>{ const m = loadMeta(); return {configured:!!CFG, ready:ACC.ready, signedIn:!!m.uid && !ACC.expired, username:m.user, state:ACC.state, err:ACC.err, pending:dirtyCount(m), last:m.last, reset:m.reset===undefined?null:m.reset}; } };
 
 /* ---- account UI ---- */
@@ -3277,6 +3336,7 @@ document.addEventListener('click', async ev=>{
       if(e) toast(`Deleted ${e.name}`, ()=>{ restoreEntry(k, e); render(); }); break; }
     case 'wrange': UI.wRange = el.dataset.r; $$('#wRangeSeg button').forEach(b=>b.classList.toggle('on', b.dataset.r===UI.wRange)); drawWeightChart(); break;
     case 'mrange': UI.mRange = +el.dataset.r; UI.mDay = null; paintRangeCards(); break;
+    case 'mbrange': { UI.mbRange = el.dataset.r; const w = $('#mbWrap'); if(w) w.innerHTML = macroBalanceHTML(); break; }
     case 'mday': UI.mDay = el.dataset.k; paintRangeCards(); break;
     case 'edit-weight': openWeight(el.dataset.d); break;
     case 'unit': if(S.settings.unit!==el.dataset.u){ S.settings.unit = el.dataset.u; save(); renderSettings(); toast(`Weight units: ${el.dataset.u}`); } break;
