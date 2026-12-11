@@ -70,6 +70,8 @@ input,select{font-size:16px}
 .streakcycle .sc-avg{white-space:nowrap;text-align:right}
 .streakcycle .sc-avg b{color:var(--text);font-weight:700}
 .streakcycle .sc-avg small{font-weight:500;color:var(--muted);margin-left:4px}
+.streakcycle .sc-eta{width:100%;text-align:right;font-size:11.5px;font-weight:500;color:var(--muted);margin-top:1px}
+.streakcycle button.sc-eta{display:block;background:none;border:0;padding:0;font:inherit;font-size:11.5px;font-weight:500;color:var(--muted);opacity:.8;cursor:pointer}
 #topRight:empty{display:none}
 .topbar h1{font-size:28px;letter-spacing:-.02em;margin:0;font-weight:750;white-space:nowrap}
 .topbar h1.long{font-size:clamp(19px,7.2vw,28px);letter-spacing:-.01em}
@@ -474,7 +476,7 @@ const ICON = {
 
 /* ---------- state ---------- */
 function defaults(){
-  return {version:1, settings:{unit:'lb', goals:{calories:2000, protein:150, carbs:null, fat:null, fiber:null}, goalsSet:false, goalWeight:null, goalWeightStart:null, goalStarted:null, weightDirection:null, profile:normProfile(), eatBack:true}, entries:{}, foods:[], recipes:[], weights:[], exercise:{}};
+  return {version:1, settings:{unit:'lb', goals:{calories:2000, protein:150, carbs:null, fat:null, fiber:null}, goalsSet:false, goalWeight:null, goalWeightStart:null, goalStarted:null, weightDirection:null, maintenance:null, profile:normProfile(), eatBack:true}, entries:{}, foods:[], recipes:[], weights:[], exercise:{}};
 }
 function normalize(d){
   const s = defaults();
@@ -490,6 +492,7 @@ function normalize(d){
     s.settings.goalWeight = kgOk(d.settings.goalWeight); s.settings.goalWeightStart = s.settings.goalWeight ? kgOk(d.settings.goalWeightStart) : null;
     s.settings.goalStarted = (typeof d.settings.goalStarted==='string' && /^\d{4}-\d{2}-\d{2}$/.test(d.settings.goalStarted)) ? d.settings.goalStarted : null;
     s.settings.weightDirection = d.settings.weightDirection==='gaining' ? 'gaining' : d.settings.weightDirection==='losing' ? 'losing' : null;
+    s.settings.maintenance = nz(d.settings.maintenance) >= 500 && nz(d.settings.maintenance) <= 10000 ? r0(nz(d.settings.maintenance)) : null;
     s.settings.profile = normProfile(d.settings.profile);
     s.settings.eatBack = d.settings.eatBack !== false;
   }
@@ -1135,11 +1138,12 @@ function renderToday(){
   const streak = currentStreak(), gs = S.settings.goalsSet ? S.settings.goalStarted : null;
   setHeader('', '', '');   // Today: no app-name header — date nav sits at the top
   const list = S.entries[k]||[];
-  const cycleChg = gs ? cycleWeightChange() : null, cycleAvg = cycleChg ? cycleAvgKcal() : null;
+  const cycleChg = gs ? cycleWeightChange() : null, onTarget = gs ? cycleDaysOnTarget() : null;
   const streakCycle = (streak>0 || gs) ? `<section class="card streakcycle" id="streakCycleCard"><div class="sc-row">
     ${streak>0?`<span class="pill" id="streakPill" title="Days in a row with food, weight, or exercise logged">🔥 ${streak}-day streak</span>`:`<span class="muted small" id="streakPillEmpty">No streak yet</span>`}
     ${gs?`<span class="gs" id="goalStartedLbl">Goal started <b>${esc(fmtGoalStarted(gs))}</b></span>`:''}
-    ${cycleChg?`<div class="sc-delta" id="cycleDelta"><span>${cycleChg.html} since start</span>${cycleAvg?cycleAvg.html:''}</div>`:''}
+    ${gs?`<div class="sc-delta" id="cycleDelta">${cycleChg?`<span>${cycleChg.html} since start</span>`:'<span></span>'}<span class="sc-avg" id="cycleOnTarget" title="Days this cycle, through yesterday, with food logged at your calorie goal + 100 or less"><b>${onTarget}</b><small>${onTarget===1?'day':'days'} on target</small></span></div>`:''}
+    ${daysToGoalHTML()}
   </div></section>` : '';
   let html = `
   ${dayNavHTML(k)}
@@ -1714,17 +1718,40 @@ function cycleWeightChange(){
   return {start, last, delta, cls, sign, u,
     html: `<span class="${cls}">${sign}${Math.abs(delta).toFixed(1)} ${u}</span>`};
 }
-/* avg daily kcal from cycle weight change: round(|Δlb| × 3500 / days), days = goalStarted→today inclusive.
-   Label "avg deficit" when weight fell, "avg surplus" when it rose. Null if no change / <2 weigh-ins. */
-function cycleAvgKcal(){
-  const chg = cycleWeightChange(); if(!chg || chg.delta===0) return null;
-  const gs = S.settings.goalStarted || chg.start.date;
-  const days = diffDays(gs, todayKey()) + 1; if(days < 1) return null;
-  const changeLb = Math.abs(chg.last.kg - chg.start.kg) * LB_PER_KG;
-  const avg = Math.round(changeLb * 3500 / days);
-  const label = chg.last.kg < chg.start.kg ? 'avg deficit' : 'avg surplus';
-  return {avg, days, changeLb, label, gs,
-    html: `<span class="sc-avg" id="cycleAvg"><b>${fmtN(avg)}</b><small>${esc(label)}</small></span>`};
+/* Days on target this cycle: calendar days from goalStarted through yesterday (local dates; today isn't finished),
+   where food was logged with calories > 0 and ≤ this user's calorie goal + 100 (e.g. goal 1800 → 1,900 or less).
+   Days with nothing logged don't count. 0 for an empty cycle or a cycle that started today. */
+function cycleDaysOnTarget(){
+  const gs = S.settings.goalsSet ? S.settings.goalStarted : null; if(!gs) return 0;
+  const goal = G().calories; if(!(goal > 0)) return 0;
+  const limit = goal + 100, yest = addDays(todayKey(), -1);
+  let n = 0;
+  for(let k = gs; k <= yest; k = addDays(k, 1)){
+    const t = dayTotals(k);
+    if(t.n > 0 && t.cal > 0 && t.cal <= limit + 1e-9) n++;
+  }
+  return n;
+}
+/* ~days to goal = ceil(lbs left × 3500 / daily deficit), deficit = maintenance − calorie goal
+   (Gaining: surplus = calorie goal − maintenance). lbs left = latest weigh-in vs goal weight (same as “lbs left”).
+   kind: days | reached | hint (no maintenance, or no deficit/surplus in the needed direction) | none (no goal weight or weigh-in). */
+function daysToGoal(){
+  const last = S.weights.length ? S.weights[S.weights.length-1] : null;
+  const left = last ? weightLeftToGoal(last) : null;
+  if(!left) return {kind:'none'};
+  if(left.reached) return {kind:'reached'};
+  const m = S.settings.maintenance; if(!(m > 0)) return {kind:'hint'};
+  const per = unit()==='kg' ? left.left * LB_PER_KG : left.left;
+  const rate = weightDirection()==='gaining' ? G().calories - m : m - G().calories;
+  if(!(rate > 0)) return {kind:'hint'};
+  return {kind:'days', days: Math.max(1, Math.ceil(per * 3500 / rate - 1e-9)), rate, lbs: per};
+}
+function daysToGoalHTML(){
+  const d = daysToGoal();
+  if(d.kind==='days') return `<div class="sc-eta" id="daysToGoal" title="Estimate from lbs left and your maintenance minus calorie goal">~${d.days} day${d.days===1?'':'s'} to goal</div>`;
+  if(d.kind==='reached') return `<div class="sc-eta" id="daysToGoal">goal reached</div>`;
+  if(d.kind==='hint') return `<button type="button" class="sc-eta hint" id="daysToGoal" data-act="tab" data-tab="goals">set maintenance in Goals</button>`;
+  return '';
 }
 function weightCardHTML(){
   const u = unit(), ws = withMA(S.weights), last = ws[ws.length-1], start = cycleStartWeight(), chg = cycleWeightChange();
@@ -2624,6 +2651,8 @@ function renderGoals(){
       </div>
       <div class="grid2"><label class="f"><span style="color:var(--wt)">Goal weight (${u})</span><input class="inp" name="goalWeight" inputmode="decimal" value="${S.settings.goalWeight?fmtW(S.settings.goalWeight):''}" placeholder="—"></label>
         <p class="muted small" style="margin:22px 0 0;align-self:start">Optional. Shows progress on Today’s weight ring.</p></div>
+      <div class="grid2"><label class="f"><span>Maintenance calories</span><input class="inp" name="maintenance" inputmode="numeric" value="${S.settings.maintenance?r0(S.settings.maintenance):''}" placeholder="—"></label>
+        <p class="muted small" style="margin:22px 0 0;align-self:start">Optional. What you burn in a day. Used for “~days to goal” on Today.</p></div>
       <div id="wDirBlock" style="margin:4px 0 14px">
         <div class="sect" style="margin:0 0 8px">Weight direction</div>
         <p class="muted small" style="margin:0 0 10px">Your weight ring turns gold on days you hit a new low (Losing) or a new high (Gaining).</p>
@@ -2726,6 +2755,8 @@ function saveGoals(){
   if(bad){ toast('Calories must be 500–10,000 and protein 10–600 g'); return false; }
   const gwRaw = fm.elements.goalWeight ? fm.elements.goalWeight.value.trim() : '', gwLim = unit()==='lb' ? [50,800] : [20,360];
   if(gwRaw && !(v('goalWeight')>=gwLim[0] && v('goalWeight')<=gwLim[1])){ fm.elements.goalWeight.classList.add('err'); toast(`Goal weight must be ${gwLim[0]}–${gwLim[1]} ${unit()}, or blank`); return false; }
+  const mRaw = fm.elements.maintenance ? fm.elements.maintenance.value.trim() : '';
+  if(mRaw && !(v('maintenance')>=500 && v('maintenance')<=10000)){ fm.elements.maintenance.classList.add('err'); toast('Maintenance calories must be 500–10,000, or blank'); return false; }
   const g = S.settings.goals;
   g.calories = r0(v('calories')); g.protein = r0(v('protein'));
   ['carbs','fat','fiber'].forEach(n=>{ const x = v(n); g[n] = x>0 ? r0(x) : null; });
@@ -2739,6 +2770,7 @@ function saveGoals(){
   } else if(!st.goalStarted){
     st.goalStarted = todayKey();   // first time goals are saved → start the cycle today
   }
+  if(fm.elements.maintenance) S.settings.maintenance = mRaw ? r0(v('maintenance')) : null;
   S.settings.goalsSet = true; save(); toast('Goals saved');
   return true;
 }
@@ -2801,7 +2833,8 @@ function rowP(){ const st = S.settings, g = st.goals;
     goals_set:!!st.goalsSet, eat_back:st.eatBack!==false, helper:normProfile(st.profile),
     goal_weight_kg:st.goalWeight>0 && st.goalWeight<1000 ? st.goalWeight : null, goal_weight_start_kg:st.goalWeight && st.goalWeightStart>0 && st.goalWeightStart<1000 ? st.goalWeightStart : null,
     goal_started_at:st.goalStarted && /^\d{4}-\d{2}-\d{2}$/.test(st.goalStarted) ? st.goalStarted : null,
-    weight_direction:st.weightDirection==='gaining'||st.weightDirection==='losing'?st.weightDirection:null}; }
+    weight_direction:st.weightDirection==='gaining'||st.weightDirection==='losing'?st.weightDirection:null,
+    maintenance_calories:st.maintenance>0 ? st.maintenance : null}; }
 const isDefaultProfile = () => fp(rowP()) === fp((()=>{ const keep = S; S = defaults(); const r = rowP(); S = keep; return r; })());
 
 /* server row -> local record */
@@ -2816,6 +2849,7 @@ function profileFromRow(r){ const st = S.settings, d = defaults().settings.goals
   { const gs = r.goal_started_at==null ? null : String(r.goal_started_at).slice(0,10);
     st.goalStarted = gs && /^\d{4}-\d{2}-\d{2}$/.test(gs) ? gs : null; }
   st.weightDirection = r.weight_direction==='gaining'||r.weight_direction==='losing' ? r.weight_direction : null;
+  if('maintenance_calories' in r){ const mc = nz(r.maintenance_calories); st.maintenance = mc>=500 && mc<=10000 ? r0(mc) : null; }
   if(r.helper && typeof r.helper==='object') st.profile = normProfile(r.helper);
   if(typeof r.eat_back==='boolean') st.eatBack = r.eat_back; }
 const recipeFromRow = r => normRecipe({name:r.name, made:r.servings, ings:Array.isArray(r.items) ? r.items : []}, r.id);
@@ -3058,7 +3092,7 @@ async function signOut(){
   clearDevice();
   toast('Signed out · this device’s data was removed');
 }
-window.FuelData = { recipeSums, recipePerServing, recipeEntry, NUTS, NDLZ_DRI: window.NDLZ_DRI, fromUSDA, fromOFF, usdaNutrients, offNutrients, metaOf, scaleNut, nutTargets, dayNutrition, nutValues, nutStatus, foodMeta, canFood, canWeight, canExercise, setWeight, deleteWeight, logEntry, removeEntry, updateEntry, restoreEntry, logExercise, updateExercise, removeExercise, restoreExercise, currentStreak, weightDirection, isRecordWeight, earliestLogDate, fmtGoalStarted, ensureGoalStarted, cycleStartWeight, cycleWeightChange, cycleAvgKcal, weightLeftToGoal, scrollMain };   // data-layer API (used by tests)
+window.FuelData = { recipeSums, recipePerServing, recipeEntry, NUTS, NDLZ_DRI: window.NDLZ_DRI, fromUSDA, fromOFF, usdaNutrients, offNutrients, metaOf, scaleNut, nutTargets, dayNutrition, nutValues, nutStatus, foodMeta, canFood, canWeight, canExercise, setWeight, deleteWeight, logEntry, removeEntry, updateEntry, restoreEntry, logExercise, updateExercise, removeExercise, restoreExercise, currentStreak, weightDirection, isRecordWeight, earliestLogDate, fmtGoalStarted, ensureGoalStarted, cycleStartWeight, cycleWeightChange, cycleDaysOnTarget, daysToGoal, weightLeftToGoal, scrollMain };   // data-layer API (used by tests)
 window.FuelSync = { now: ()=>syncNow(), status: ()=>{ const m = loadMeta(); return {configured:!!CFG, ready:ACC.ready, signedIn:!!m.uid && !ACC.expired, username:m.user, state:ACC.state, err:ACC.err, pending:dirtyCount(m), last:m.last, reset:m.reset===undefined?null:m.reset}; } };
 
 /* ---- account UI ---- */
